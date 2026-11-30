@@ -2,7 +2,7 @@ import * as Cesium from 'cesium'
 import InstancedGridRenderer from './InstancedGridRenderer.js'
 import { toAirspaceMapCells } from '../trueAltitudeGrid.js'
 import { planningColor } from '../coneRegionQuery.js'
-import { coneTopicColor } from '../coneRegionTopics.js'
+import { coneTopicColor, LEGACY_CONE_TOPIC } from '../coneRegionTopics.js'
 
 /// 圆锥台专属图层；不操作已有网格、模型或航图集合。
 export default class ConeRegionRenderer {
@@ -31,9 +31,9 @@ export default class ConeRegionRenderer {
     entity.coneRegionId = id
     this.layers.set(id, { entities: [entity], primitives: [] })
   }
-  region({ id, region, cells = [], mode = 'surface', selected = false, cellColor = null, labelText = id, attributeCode = 'planning_suitability_level', topic = null }) {
+  region({ id, region, cells = [], mode = 'surface', selected = false, flyTo = selected, cellColor = null, labelText = id, attributeCode = 'planning_suitability_level', topic = null }) {
     this.remove(id)
-    const colorFor = cell => topic ? coneTopicColor(cell, attributeCode, topic) : planningColor(cell?.attributeValue)
+    const colorFor = cell => cellColor || (topic ? coneTopicColor(cell, attributeCode, topic) : attributeCode === LEGACY_CONE_TOPIC ? planningColor(cell?.attributeValue) : '#9AA5B3')
     const layer = { entities: [], primitives: [], cells }
     this.layers.set(id, layer)
     const phi = Cesium.Math.toRadians(region.latitude), e2 = 0.00669438002290, a = 6378137
@@ -65,10 +65,10 @@ export default class ConeRegionRenderer {
       const renderer = new InstancedGridRenderer({ cells: mapped, fillAlpha: 0.55, enablePicking: true, denseOutline: false })
       layer.boxRenderer = renderer
       layer.primitives.push(this.viewer.scene.primitives.add(renderer))
-    } else if (cells.length) {
+    } else if (cells.length || cellColor) {
       // 规则网格建立局部三维索引；每个展示块按采样位置映射到真实格元，未知不插值。
-      const origin = cells.reduce((out, c) => [Math.min(out[0], c.minlon), Math.min(out[1], c.minlat), Math.min(out[2], c.bottom)], [Infinity, Infinity, Infinity])
-      const size = [cells[0].maxlon - cells[0].minlon, cells[0].maxlat - cells[0].minlat, cells[0].top - cells[0].bottom]
+      const origin = cells.length ? cells.reduce((out, c) => [Math.min(out[0], c.minlon), Math.min(out[1], c.minlat), Math.min(out[2], c.bottom)], [Infinity, Infinity, Infinity]) : [region.longitude, region.latitude, region.bottomElevation]
+      const size = cells.length ? [cells[0].maxlon - cells[0].minlon, cells[0].maxlat - cells[0].minlat, cells[0].top - cells[0].bottom] : [1, 1, region.height]
       const key = p => p.map((v, i) => Math.floor((v - origin[i]) / size[i] + 1e-6)).join(':')
       const index = new Map(cells.map(c => [key([(c.minlon+c.maxlon)/2, (c.minlat+c.maxlat)/2, (c.bottom+c.top)/2]), c]))
       const instances = []
@@ -96,7 +96,7 @@ export default class ConeRegionRenderer {
       layer.primitives.push(this.viewer.scene.primitives.add(new Cesium.Primitive({ geometryInstances: instances,
         appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true, closed: false }), asynchronous: false })))
     }
-    if (selected) {
+    if (selected && flyTo) {
       this.viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(
         cartesian([region.longitude, region.latitude, region.bottomElevation + region.height / 2]),
         Math.max(region.topRadius, region.bottomRadius, region.height / 2)), {

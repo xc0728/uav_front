@@ -37,8 +37,10 @@ export async function loadConeCells(payload, region, summary, signal, onPage) {
   let cursor = null
   const seen = new Set()
   let lastCode = null
+  // 载人大范围使用接口允许的 5000 格元页，减少完整范围的重复枚举；原尺寸保持原页大小。
+  const pageSize = region.templateId === 'manned_150_1200' ? 5000 : 1000
   do {
-    const data = await queryConeRegions({ ...payload, resultMode: 'cells', pageSize: 1000,
+    const data = await queryConeRegions({ ...payload, resultMode: 'cells', pageSize,
       regions: [{ ...region, expectedFingerprint: summary.queryFingerprint, ...(cursor ? { cursor } : {}) }],
     }, signal)
     const result = data.regions?.[0]
