@@ -1,10 +1,7 @@
 import * as Cesium from 'cesium'
 
 // 天地图浏览器端 key，可通过 VITE_TDT_KEY 环境变量覆盖
-//const TDT_KEY = import.meta.env?.VITE_TDT_KEY || '165bf7b260b0e00a80b6aa3071b41ba8'
-//const TDT_KEY = import.meta.env?.VITE_TDT_KEY || '91e6ca15ca5586151980961a7b1039b7' //WJL
-const TDT_KEY = import.meta.env?.VITE_TDT_KEY || '7cefd86338cbcd0d18bf8a63ed6e413e' //LYF
-
+const TDT_KEY = import.meta.env?.VITE_TDT_KEY || '91e6ca15ca5586151980961a7b1039b7'
 
 export const DEFAULT_BASE_LAYER_TYPE = 'img'
 export const DEFAULT_OSGB_VISIBLE = false
@@ -43,7 +40,13 @@ function getState(viewer) {
   return state
 }
 
+// 两个域名各最多两个在途请求，避免八域名叠加放大同一 key 的请求突发。
+const TDT_SUBDOMAINS = ['0', '1']
+
 function createTdtProvider(layerId, format, maxLevel) {
+  for (const subdomain of TDT_SUBDOMAINS) {
+    Cesium.RequestScheduler.requestsByServer[`t${subdomain}.tianditu.gov.cn:443`] = 2
+  }
   return new Cesium.WebMapTileServiceImageryProvider({
     url: `https://t{s}.tianditu.gov.cn/${layerId}/wmts?service=WMTS&request=GetTile&version=1.0.0` +
       `&layer=${layerId.slice(0, 3)}&style=default&tilematrixset=w&format=tiles` +
@@ -52,7 +55,7 @@ function createTdtProvider(layerId, format, maxLevel) {
     style: 'default',
     format,
     tileMatrixSetID: 'w',
-    subdomains: ['0', '1', '2', '3', '4', '5', '6', '7'],
+    subdomains: TDT_SUBDOMAINS,
     maximumLevel: maxLevel,
   })
 }
@@ -79,8 +82,9 @@ export function initBaseLayers(viewer) {
 
 // type: 'none' | 'default' | 'img' | 'vec' | 'ter'
 export function switchBaseLayer(viewer, type) {
+  if (!viewer || !viewer.imageryLayers || viewer.isDestroyed?.()) return
   const state = getState(viewer)
-  if (!viewer || !state.defaultLayer || type === state.currentType) return
+  if (!state.defaultLayer || type === state.currentType) return
   if (type !== 'none' && type !== 'default' && !TDT_LAYERS[type]) {
     console.warn(`[tdtBaseLayers] 未知的底图类型: ${type}`)
     return
@@ -97,6 +101,17 @@ export function switchBaseLayer(viewer, type) {
     const annoLayer = viewer.imageryLayers.addImageryProvider(
       createTdtProvider(def.anno, 'image/png', def.maxLevel)
     )
+    // 瓦片失败时保留用户选择，不因短暂限流自动切换或移除天地图。
+    // 每次选择图源只提示一次；不立即重试失败瓦片，避免加重限流。
+    let warned = false
+    const handleError = (error) => {
+      error.retry = false
+      if (warned) return
+      warned = true
+      console.warn('[tdtBaseLayers] 天地图瓦片加载失败，已保留当前图源；请检查网络或天地图 key 配额。')
+    }
+    baseLayer.imageryProvider.errorEvent.addEventListener(handleError)
+    annoLayer.imageryProvider.errorEvent.addEventListener(handleError)
     // 注记层压在底图之上
     viewer.imageryLayers.raiseToTop(annoLayer)
     state.tdtLayers.push(baseLayer, annoLayer)
