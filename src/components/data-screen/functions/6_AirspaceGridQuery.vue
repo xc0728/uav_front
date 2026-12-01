@@ -759,6 +759,7 @@ async function queryAndRenderChartPages(basePayload, controller, options = {}) {
 // 查询后手动聚合：只缓存接口允许的数量，不截取分页结果冒充完整输入。
 const aggregationOriginalDisplay = shallowRef(null)
 const aggregationInputCount = ref(0)
+const resultAggregationMinLevel = ref(1)
 const resultAggregationLoading = ref(false)
 const resultAggregationError = ref('')
 const resultAggregationCount = ref(null)
@@ -804,6 +805,13 @@ async function aggregateTrueAltitudeResult() {
     resultAggregationError.value = '查询结果含无效的局部三维网格编码，请重新查询'
     return
   }
+  const minLevel = Number(resultAggregationMinLevel.value)
+  if (!Number.isInteger(minLevel) || minLevel < 1 || minLevel > 21 ||
+      gridCodes.some(code => code.length < minLevel)) {
+    resultAggregationError.value = '最小聚合层级必须为 1-21 的整数，且不能大于输入网格的最粗层级'
+    return
+  }
+
   const controller = new AbortController()
   resultAggregationController = controller
   resultAggregationLoading.value = true
@@ -813,7 +821,7 @@ async function aggregateTrueAltitudeResult() {
     const response = await fetch('/api/multiSource/basicGrid/aggregateGrids', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gridCodes, experimentalMixedResolution: true }),
+      body: JSON.stringify({ gridCodes, minLevel, experimentalMixedResolution: true }),
       signal: controller.signal,
     })
     if (!response.ok) throw new Error(await errorMessage(response, `聚合失败，状态码 ${response.status}`))
@@ -822,7 +830,8 @@ async function aggregateTrueAltitudeResult() {
     if (data?.status !== 'success') throw new Error(data?.message || '网格聚合失败')
     const cells = data?.data?.cells
     if (!Array.isArray(cells) || !cells.length || cells.some(cell =>
-      typeof cell?.code !== 'string' || !/^[0-7]{1,21}$/.test(cell.code) || cell.level !== cell.code.length ||
+      typeof cell?.code !== 'string' || !/^[0-7]{1,21}$/.test(cell.code) ||
+      cell.level !== cell.code.length || cell.level < minLevel ||
       ![cell.minlon, cell.maxlon, cell.minlat, cell.maxlat, cell.bottom, cell.top].every(Number.isFinite) ||
       cell.minlon >= cell.maxlon || cell.minlat >= cell.maxlat || cell.bottom >= cell.top)) {
       throw new Error('聚合网格响应缺少有效的编码、层级或几何信息')
@@ -858,7 +867,7 @@ function restoreTrueAltitudeResult() {
 }
 
 async function queryAndRenderTrueAltitudePages(basePayload, controller, options = {}) {
-  const emitGrid = options.emitGrid || (payload => emit('showGrid', payload))
+  const emitGrid = options.emitGrid || showTrueAltitudeGrid
   const setStats = options.setStats || (stats => { queryStats.value = stats })
   let cursor
   let pageIndex = 0
@@ -2043,6 +2052,12 @@ function clearGrids() {
       </div>
 
       <template v-if="trueAltitudeMode">
+        <div class="form-group">
+          <label class="group-title" for="true-altitude-aggregation-min-level">最小聚合层级</label>
+          <input id="true-altitude-aggregation-min-level" v-model.number="resultAggregationMinLevel"
+            type="number" min="1" max="21" step="1" class="airspace-id-input"
+            :disabled="loading || dynamicLoading || dynamicZoomEnabled || resultAggregationLoading || resultAggregationCount !== null">
+        </div>
         <div class="btn-row result-aggregation-controls">
           <button class="btn-query" @click="aggregateTrueAltitudeResult" :disabled="!canAggregateResult">
             {{ resultAggregationLoading ? '聚合中...' : '聚合网格（试验）' }}
@@ -2053,6 +2068,7 @@ function clearGrids() {
         </div>
         <HelpTooltip target=".result-aggregation-controls button">
           查询完成后可聚合本次显示的网格，命中统计保持不变；LOD 查询聚合的是本次 LOD 格元。
+          最小聚合层级默认为 1，完整兄弟网格合并至该层级或无法继续合并时停止。
         </HelpTooltip>
         <div v-if="dynamicZoomEnabled" class="dataset-hint">请先关闭动态缩放，再聚合查询结果。</div>
         <div v-if="aggregationInputCount > MAX_RESULT_AGGREGATION_CODES" class="dataset-hint">

@@ -136,6 +136,7 @@ const gridsData = ref([])
 const queryBounds = ref(null)
 // 保留原查询几何，聚合仅替换显示，不覆盖原始查询结果。
 const originalGridDisplay = shallowRef(null)
+const modelAggregationMinLevel = ref(1)
 const modelAggregationLoading = ref(false)
 const modelAggregationError = ref('')
 const aggregatedCellCount = ref(null)
@@ -410,6 +411,13 @@ async function aggregateQueriedGrids() {
     return
   }
 
+  const minLevel = Number(modelAggregationMinLevel.value)
+  if (!Number.isInteger(minLevel) || minLevel < 1 || minLevel > 21 ||
+      gridCodes.some(code => code.length < minLevel)) {
+    modelAggregationError.value = '最小聚合层级必须为 1-21 的整数，且不能大于输入网格的最粗层级'
+    return
+  }
+
   const request = new AbortController()
   modelGridRequest = request
   modelAggregationLoading.value = true
@@ -419,7 +427,7 @@ async function aggregateQueriedGrids() {
       signal: request.signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gridCodes, experimentalMixedResolution: true }),
+      body: JSON.stringify({ gridCodes, minLevel, experimentalMixedResolution: true }),
     })
     if (!resp.ok) throw new Error(await errorMessage(resp, `聚合失败，状态码 ${resp.status}`))
     const data = await resp.json()
@@ -428,7 +436,7 @@ async function aggregateQueriedGrids() {
     const cells = data?.data?.cells
     if (!Array.isArray(cells) || !cells.length || cells.some(cell =>
       typeof cell?.code !== 'string' || !/^[0-7]{1,21}$/.test(cell.code) ||
-      cell.level !== cell.code.length ||
+      cell.level !== cell.code.length || cell.level < minLevel ||
       ![cell.minlon, cell.maxlon, cell.minlat, cell.maxlat, cell.bottom, cell.top].every(Number.isFinite) ||
       cell.minlon >= cell.maxlon || cell.minlat >= cell.maxlat || cell.bottom >= cell.top)) {
       throw new Error('聚合网格响应缺少有效的编码、层级或几何信息')
@@ -686,6 +694,13 @@ function clearGrids() {
         <button class="btn-clear" @click="clearGrids" :disabled="!triangleGridResult">
           <span>清除结果</span>
         </button>
+      </div>
+
+      <div class="form-group">
+        <label class="group-title" for="model-aggregation-min-level">最小聚合层级</label>
+        <input id="model-aggregation-min-level" v-model.number="modelAggregationMinLevel" type="number" min="1" max="21" step="1"
+          class="full-input" :disabled="triangleGridLoading || modelAggregationLoading || aggregatedCellCount !== null">
+        <div>默认 1；完整兄弟网格持续合并，达到此层级或无法合并时停止。</div>
       </div>
 
       <div class="btn-row">
